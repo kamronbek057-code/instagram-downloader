@@ -26,6 +26,7 @@ INSTAGRAM_PATTERN = re.compile(
 
 
 # Render uchun HTTP health server
+
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -33,8 +34,14 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"Instagram Downloader Bot is running!")
 
+    def do_HEAD(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.end_headers()
+
     def log_message(self, format, *args):
         pass
+
 
 
 def start_health_server():
