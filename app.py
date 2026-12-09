@@ -3,14 +3,16 @@ import os
 import re
 import asyncio
 import tempfile
+import threading
 from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import yt_dlp
 from telegram import Update
 from telegram.ext import (
     ApplicationBuilder,
-    MessageHandler,
     CommandHandler,
+    MessageHandler,
     ContextTypes,
     filters,
 )
@@ -18,15 +20,44 @@ from telegram.ext import (
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 
 INSTAGRAM_PATTERN = re.compile(
-    r"https?://(?:www\.)?instagram\.com/\S+",
+    r"https?://(?:www\.)?instagram\.com/[^\s]+",
     re.IGNORECASE
 )
+
+
+# Render uchun HTTP health server
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.end_headers()
+        self.wfile.write(b"Instagram Downloader Bot is running!")
+
+    def log_message(self, format, *args):
+        pass
+
+
+def start_health_server():
+    port = int(os.environ.get("PORT", "10000"))
+
+    server = ThreadingHTTPServer(
+        ("0.0.0.0", port),
+        HealthHandler
+    )
+
+    thread = threading.Thread(
+        target=server.serve_forever,
+        daemon=True
+    )
+    thread.start()
+
+    print(f"Health server running on port {port}")
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "Salom! 👋\n\n"
-        "Instagram video linkini yuboring.\n"
+        "Instagram video yoki Reels linkini yuboring.\n"
         "Men videoni yuklab beraman! 🎬"
     )
 
@@ -56,13 +87,16 @@ async def handle_message(
     context: ContextTypes.DEFAULT_TYPE
 ):
     message = update.message
-    url = message.text.strip()
 
-    if not INSTAGRAM_PATTERN.search(url):
+    match = INSTAGRAM_PATTERN.search(message.text or "")
+
+    if not match:
         await message.reply_text(
             "❌ Iltimos, Instagram video linkini yuboring."
         )
         return
+
+    url = match.group(0)
 
     status = await message.reply_text(
         "⏳ Video yuklanmoqda, biroz kuting..."
@@ -81,12 +115,13 @@ async def handle_message(
 
             if size > 49 * 1024 * 1024:
                 await status.edit_text(
-                    "❌ Video hajmi juda katta. "
-                    "Telegram orqali yuborish cheklovidan oshdi."
+                    "❌ Video hajmi juda katta."
                 )
                 return
 
-            await status.edit_text("📤 Video Telegramga yuborilmoqda...")
+            await status.edit_text(
+                "📤 Video Telegramga yuborilmoqda..."
+            )
 
             with open(filename, "rb") as video:
                 await message.reply_video(
@@ -98,28 +133,39 @@ async def handle_message(
 
     except Exception as error:
         print("Download error:", error)
-        await status.edit_text(
-            "❌ Videoni yuklab bo‘lmadi.\n\n"
-            "Linkni tekshiring yoki boshqa video yuboring."
-        )
+
+        try:
+            await status.edit_text(
+                "❌ Videoni yuklab bo‘lmadi.\n"
+                "Boshqa Instagram linkini sinab ko‘ring."
+            )
+        except Exception:
+            pass
 
 
 async def main():
     if not BOT_TOKEN:
         raise ValueError("BOT_TOKEN topilmadi!")
 
+    start_health_server()
+
     app = ApplicationBuilder().token(BOT_TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(
-        MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message)
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND,
+            handle_message
+        )
     )
 
-    print("Instagram Downloader Bot is running...")
+    print("Instagram Downloader Bot is starting...")
 
     await app.initialize()
     await app.start()
     await app.updater.start_polling()
+
+    print("Instagram Downloader Bot is running!")
 
     try:
         await asyncio.Event().wait()
